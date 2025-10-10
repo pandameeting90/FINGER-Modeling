@@ -25,22 +25,138 @@ statenames = c(
   'dth_oth')
 
 # incidence table and mortality table
-inci_table <- read.csv("Incidence table.csv")
-mort_table <- read_excel("mort_table.xlsx")     
+inci_table <- read.csv("Data/Incidence table.csv")
+mort_table <- read_excel("Data/mort_table.xlsx")     
 # death_pro <- read.csv("death_propor.csv")
 # preva_table <- read.csv("Prevalence table.csv")
+
+#Generate Q matrices
+age = start_age
+
+gen_tp <- function(age, male, rx=FALSE){
+   
+    rr_dth_cvd_dem = 0.876
+    rr_dth_cvd_cvd = 1.813
+    rr_dth_cvd_stk = 1.362
+    
+    # relative risk (other caused death)
+    rr_dth_oth_dem = 1.197   
+    rr_dth_oth_cvd = 0.863    
+    rr_dth_oth_stk = 0.928    
+    
+    # relative risk to target population  (not changed yet)
+    RR_pop_cvd = ifelse(male == 1, 1.15562398984548, 1.18808254743951)
+    RR_pop_stk = ifelse(male == 1, 1.15562398984548, 1.18808254743951)
+    RR_pop_dem = 4.285071924055
+    
+    # natural disease risk & mortality (based on incidence and mortality tables)
+    a = (1 - exp(-exp( -7.54 + 0.065 * age - 0.381 * (1 - male)) * RR_pop_cvd))   ## or use the formula or from incidence table          
+    b = (1 - exp(-exp( -7.76 + 0.050 * age + 0.174 * (1 - male)) * RR_pop_stk))
+    c = (1 - exp(-exp(-12.20 + 0.103 * age + 0.033 * (1 - male)) * RR_pop_dem))
+
+    d_cvd = case_when(male == 1 ~ mort_table$m_CVD[age - 50 + 1] / 1000,
+                TRUE ~ mort_table$f_CVD[age - 50 + 1] / 1000)
+    d_oth = case_when(male == 1 ~ mort_table$m_oth[age - 50 + 1] / 1000,
+                TRUE ~ mort_table$f_oth[age - 50 + 1] / 1000)
+    
+    # relative risk of disease histories
+    # RR1: cvd to stroke; RR2: stroke to cvd; RR3: dementia to cvd; RR4: cvd to dememtia; RR5: dementia to stroke; RR6: stroke to dementia
+    # RR7: cvd to m_cvd; RR8: stroke to m_cvd; RR9: dementia to m_cvd; RR10: cvd to oth_cvd; RR11: stroke to oth_cvd; RR12: dementia to oth_cvd
+    RR1  = 2.004
+    RR2  = 1.306
+    RR3  = 1.225
+    RR4  = 0.812
+    RR5  = 1.707
+    RR6  = 0.710
+    RR7  = 1.813
+    RR8  = 1.362
+    RR9  = 0.876
+    RR10 = 0.863
+    RR11 = 0.928
+    RR12 = 1.197
+    
+    a1=a*RR2
+    a2=a*RR4
+    a3=a*RR2*RR4
+    
+    b1=b*RR1
+    b2=b*RR6
+    b3=b*RR1*RR6
+
+    c1=c*RR3
+    c2=c*RR5
+    c3=c*RR3*RR5
+
+    # probability of cvd caused death by considering the relative risk of disease histories
+    d1 = d_cvd
+    d2 = d_cvd * RR7
+    d3 = d_cvd * RR8
+    d4 = d_cvd * RR9
+    d5 = d_cvd * RR7 * RR8
+    d6 = d_cvd * RR7 * RR9
+    d7 = d_cvd * RR8 * RR9
+    d8 = d_cvd * RR7 * RR8 * RR9
+    
+    # probability of other caused death by considering the relative risk of disease histories
+    e1 = d_oth        
+    e2 = d_oth * RR10
+    e3 = d_oth * RR11
+    e4 = d_oth * RR12
+    e5 = d_oth * RR10 * RR11
+    e6 = d_oth * RR10 * RR12
+    e7 = d_oth * RR11 * RR12
+    e8 = d_oth * RR10 * RR11 * RR12
+    
+    # intervention effects   
+    RR_dem = 0.87
+    RR_cvd = 0.84
+    RR_stk = 0.71
+    
+    logit_matrix <- matrix(
+    # at_risk  cvd    stk     dem     cvd_stk     dem_cvd    dem_stk   dem_cvd_stk     dth_cvd     dth_oth
+    c(0,     a,      b,      c,       0,       0,      0,      0,      d1,   e1,    #at_risk
+      0,     0,      0,      0,       b1,      c1,     0,      0,      d2,   e2,    #cvd
+      0,     0,      0,      0,       a1,      0,      c2,     0,      d3,   e3,    #stk
+      0,     0,      0,      0,       0,       a2,     b2,     0,      d4,   e4,    #dem
+      0,     0,      0,      0,       0,       0,      0,      c3,     d5,   e5,    #cvd_stk
+      0,     0,      0,      0,       0,       0,      0,      b3,     d6,   e6,    #dem_cvd
+      0,     0,      0,      0,       0,       0,      0,      a3,     d7,   e7,    #dem_stk
+      0,     0,      0,      0,       0,       0,      0,      0,      d8,   e8,    #dem_cvd_stk
+      0,     0,      0,      0,       0,       0,      0,      0,       0,    0,    #dth_cvd
+      0,     0,      0,      0,       0,       0,      0,      0,       0,    0     #dth_oth
+    ), nrow = 10, byrow = TRUE
+    )
+    
+    logit_matrix <- matrix(logit_matrix, nrow = 10, byrow = TRUE)
+    diag(logit_matrix) <- -rowSums(logit_matrix)
+    tp <- expm::expm(logit_matrix)
+  return(tp)
+}
+
+gen_tp_list<-function(start_age, male, n_cycles=40) {
+
+  gen_tp_age<-function(age) {
+    gen_tp(age=age, male=male)
+  }
+  cycles<-start_age:(start_age+n_cycles-1)
+  tp_list<-lapply(cycles, gen_tp_age)
+  return(tp_list)
+
+}
+
+tp_list<-gen_tp_list(start_age=60,male=1)
 
 # Parameters-----------------  
 param <- define_parameters(
   male = 1,                     # male=1 if the reference in this model
   age_init = 60,                # initial age from 60
   age = age_init + model_time - 1,
-  age_20_29 = as.numeric(age >= 20 & age < 30), 
-  age_30_39 = as.numeric(age >= 30 & age < 40),   
-  age_40_49 = as.numeric(age >= 40 & age < 50), 
-  age_50_59 = as.numeric(age >= 50 & age < 60),    
-  age_60_69 = as.numeric(age >= 60 & age < 70), 
-  age_70_79 = as.numeric(age >= 70 & age < 80),   
+  #age_20_29 = as.numeric(age >= 20 & age < 30), 
+  #age_30_39 = as.numeric(age >= 30 & age < 40),   
+  #age_40_49 = as.numeric(age >= 40 & age < 50), 
+  #age_50_59 = as.numeric(age >= 50 & age < 60),    
+  #age_60_69 = as.numeric(age >= 60 & age < 70), 
+  #age_70_79 = as.numeric(age >= 70 & age < 80),   
   
   # general population utility
   u_gen = 0.6490 - 0.0416*(1 - male) + 0.2849 * age_20_29 + 0.2624 * age_30_39 + 
@@ -55,72 +171,7 @@ param <- define_parameters(
   disu_stk = 0.170,
    
   # relative risk (cvd caused death)
-  rr_dth_cvd_dem = 0.876,    
-  rr_dth_cvd_cvd = 1.813,    
-  rr_dth_cvd_stk = 1.362,    
   
-  # relative risk (other caused death)
-  rr_dth_oth_dem = 1.197,    
-  rr_dth_oth_cvd = 0.863,    
-  rr_dth_oth_stk = 0.928,    
-  
-  # relative risk to target population  (not changed yet)
-  RR_pop_cvd = ifelse(male == 1, 1.15562398984548, 1.18808254743951),
-  RR_pop_stk = ifelse(male == 1, 1.15562398984548, 1.18808254743951),
-  RR_pop_dem = 4.285071924055,
-  
-  # natural disease risk & mortality (based on incidence and mortality tables)
-  a = (1 - exp(-exp( -7.54 + 0.065 * age - 0.381 * (1 - male)) * RR_pop_cvd)),    ## or use the formula or from incidence table          
-  b = (1 - exp(-exp( -7.76 + 0.050 * age + 0.174 * (1 - male)) * RR_pop_stk)),
-  c1 = (1 - exp(-exp(-12.20 + 0.103 * age + 0.033 * (1 - male)) * RR_pop_dem)),
-  # a = (1 - exp(-exp(ifelse(male == 1, inci_table$cvd_m, inci_table$cvd_f)))),
-  # b = (1 - exp(-exp(ifelse(male == 1, inci_table$stk_m, inci_table$stk_f)))),
-  # c1 = (1 - exp(-exp(ifelse(male == 1, inci_table$dem_m, inci_table$dem_f)))),
-  d_cvd = case_when(male == 1 ~ mort_table$m_CVD[age - 50 + 1] / 1000, 
-              TRUE ~ mort_table$f_CVD[age - 50 + 1] / 1000),
-  d_oth = case_when(male == 1 ~ mort_table$m_oth[age - 50 + 1] / 1000,        
-              TRUE ~ mort_table$f_oth[age - 50 + 1] / 1000),
-  
-  # relative risk of disease histories
-  # RR1: cvd to stroke; RR2: stroke to cvd; RR3: dementia to cvd; RR4: cvd to dememtia; RR5: dementia to stroke; RR6: stroke to dementia
-  # RR7: cvd to m_cvd; RR8: stroke to m_cvd; RR9: dementia to m_cvd; RR10: cvd to oth_cvd; RR11: stroke to oth_cvd; RR12: dementia to oth_cvd
-  RR1  = 2.004,      
-  RR2  = 1.306,     
-  RR3  = 1.225,     
-  RR4  = 0.812,   
-  RR5  = 1.707,     
-  RR6  = 0.710,  
-  RR7  = 1.813,  
-  RR8  = 1.362,   
-  RR9  = 0.876, 
-  RR10 = 0.863, 
-  RR11 = 0.928, 
-  RR12 = 1.197,   
-  
-  # probability of cvd caused death by considering the relative risk of disease histories
-  d1 = 1 - exp(-d_cvd),          
-  d2 = 1 - exp(-d_cvd * RR7),
-  d3 = 1 - exp(-d_cvd * RR8),
-  d4 = 1 - exp(-d_cvd * RR9),
-  d5 = 1 - exp(-d_cvd * RR7 * RR8),
-  d6 = 1 - exp(-d_cvd * RR7 * RR9),
-  d7 = 1 - exp(-d_cvd * RR8 * RR9),
-  d8 = 1 - exp(-d_cvd * RR7 * RR8 * RR9),
-  
-  # probability of other caused death by considering the relative risk of disease histories
-  e1 = 1 - exp(-d_oth),         
-  e2 = 1 - exp(-d_oth * RR10),
-  e3 = 1 - exp(-d_oth * RR11),
-  e4 = 1 - exp(-d_oth * RR12),
-  e5 = 1 - exp(-d_oth * RR10 * RR11),
-  e6 = 1 - exp(-d_oth * RR10 * RR12),
-  e7 = 1 - exp(-d_oth * RR11 * RR12),
-  e8 = 1 - exp(-d_oth * RR10 * RR11 * RR12),
-  
-  # intervention effects   
-  RR_dem = 0.87,
-  RR_cvd = 0.84,
-  RR_stk = 0.71,
   
   # discount rate  #continuously compounded
   r = 0.03,             
@@ -155,15 +206,7 @@ param <- define_parameters(
   cost_pre = dispatch_strategy(
     standard = 0,
     prevention = cost_intervention * disc
-  ),
-  
-  # #Add adjustment factors for mortality - if probabilities sum up to more than 1, reduce mortality so that the sum of probabilities is very close to 1
-  m1 = ifelse(d_cvd*RR9 + d_oth*RR12 > (1 - a*RR4 - b*RR6), 0.999*(1 - a*RR4 - b*RR6)/(d_cvd*RR9 + d_oth*RR12), 1.000),
-  m2 = ifelse(d_cvd*RR7*RR8 + d_oth*RR10*RR11 > (1 - c1*RR3*RR5), 0.999*(1 - c1*RR3*RR5)/(d_cvd*RR7*RR8 + d_oth*RR10*RR11), 1.000),
-  m3 = ifelse(d_cvd*RR7*RR9 + d_oth*RR10*RR12 > 1 - b*RR1*RR6, 0.999*(1 - b*RR1*RR6)/(d_cvd*RR7*RR9 + d_oth*RR10*RR12), 1.000),
-  m4 = ifelse(d_cvd*RR8*RR9 + d_oth*RR11*RR12 > (1 - a*RR2*RR4), 0.999*(1 - a*RR2*RR4)/(d_cvd*RR8*RR9 + d_oth*RR11*RR12), 1.000),
-  m5 = ifelse(d_cvd*RR7*RR8*RR9 + d_oth*RR10*RR11*RR12 > 1, 0.999/(d_cvd*RR7*RR8*RR9 + d_oth*RR10*RR11*RR12), 1.000),
- )
+  ) )
 
 ##### Transitions----------------------------------------------------------
 
@@ -182,28 +225,7 @@ transmat <- define_transition(
   0,          0,                  0,                    0,                0,                     0,                    0,                        0,                        0,        1
 )
 
-transition_matrix_logit <- function(){
-  
-  logit_matrix <- 
-  # at_risk  cvd    stk     dem     cvd_stk     dem_cvd    dem_stk   dem_cvd_stk     dth_cvd     dth_oth
-  c(0,  log(a),  log(b),  log(c1),       0,       0,            0,         0,         log(d1),   log(e1),    #at_risk
-    0,     0,      0,      0,   log(b)*RR1, log(c1)*RR3,        0,         0,         log(d2),   log(e2),    #cvd
-    0,     0,      0,      0,   log(a)*RR2,       0,    log(c1)*RR5,       0,         log(d3),   log(e3),    #stk
-    0,     0,      0,      0,            0,  log(a)*RR4, log(b)*RR6,       0,         log(d4),   log(e4),    #dem
-    0,     0,      0,      0,            0,       0,            0, log(c1)*RR3*RR5,   log(d5),   log(e5),    #cvd_stk
-    0,     0,      0,      0,            0,       0,            0, log(b)*RR1*RR6,    log(d6),   log(e6),    #dem_cvd
-    0,     0,      0,      0,            0,       0,            0, log(a)*RR2*RR4,    log(d7),   log(e7),    #dem_stk
-    0,     0,      0,      0,            0,       0,            0,         0,         log(d8),   log(e8),    #dem_cvd_stk
-    0,     0,      0,      0,            0,       0,            0,         0,               0,         0,    #dth_cvd
-    0,     0,      0,      0,            0,       0,            0,         0,               0,         0     #dth_oth
-  )
-  
-  logit_matrix <- matrix(logit_matrix, nrow = 10, byrow = TRUE)
-  diag(logit_matrix) <- -rowSums(logit_matrix)
-  tp <- expm::expm(logit_matrix)
-  
-}
-  
+
 
 # Define states----
 at_risk = define_state(
